@@ -1,0 +1,173 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+enum ExpenseCategory {
+  FOOD
+  TRANSPORT
+  UTILITIES
+  ENTERTAINMENT
+  SHOPPING
+  OTHER
+}
+
+enum SplitType {
+  EQUAL
+  EXACT
+  PERCENTAGE
+  SHARES
+}
+
+model User {
+  id           String        @id @default(uuid())
+  email        String        @unique
+  passwordHash String        @map("password_hash")
+  name         String
+  avatarUrl    String?       @map("avatar_url")
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+
+  memberships       GroupMember[]
+  paidExpenses      Expense[]       @relation("ExpensePayer")
+  expenseSplits     ExpenseSplit[]
+  settlementsPaid   Settlement[]    @relation("SettlementPayer")
+  settlementsRecv   Settlement[]    @relation("SettlementPayee")
+  refreshTokens     RefreshToken[]
+  activityLogs      ActivityLog[]
+
+  @@map("users")
+}
+
+model Group {
+  id          String        @id @default(uuid())
+  name        String
+  description String?
+  currency    String        @default("INR")
+  inviteCode  String        @unique @default(uuid()) @map("invite_code")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+
+  members      GroupMember[]
+  expenses     Expense[]
+  settlements  Settlement[]
+  activityLogs ActivityLog[]
+
+  @@map("groups")
+}
+
+model GroupMember {
+  id        String   @id @default(uuid())
+  groupId   String   @map("group_id")
+  userId    String   @map("user_id")
+  role      Role     @default(MEMBER)
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@index([userId])
+  @@map("group_members")
+}
+
+model Expense {
+  id          String          @id @default(uuid())
+  groupId     String          @map("group_id")
+  paidById    String          @map("paid_by_id")
+  amount      Int             // Stored strictly in paise (e.g. 10000 = ₹100.00)
+  description String
+  category    ExpenseCategory @default(OTHER)
+  splitType   SplitType       @default(EQUAL) @map("split_type")
+  expenseDate DateTime        @default(now()) @map("expense_date")
+  deletedAt   DateTime?       @map("deleted_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  group  Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  paidBy User           @relation("ExpensePayer", fields: [paidById], references: [id], onDelete: Restrict)
+  splits ExpenseSplit[]
+
+  @@index([groupId])
+  @@index([paidById])
+  @@index([groupId, expenseDate])
+  @@index([deletedAt])
+  @@map("expenses")
+}
+
+model ExpenseSplit {
+  id         String   @id @default(uuid())
+  expenseId  String   @map("expense_id")
+  userId     String   @map("user_id")
+  amount     Int      // Member's exact share stored strictly in paise
+  percentage Float?   // Percentage for splitType = PERCENTAGE (e.g. 33.33)
+  shares     Int?     // Shares count for splitType = SHARES (e.g. 2)
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([expenseId, userId])
+  @@index([expenseId])
+  @@index([userId])
+  @@map("expense_splits")
+}
+
+model Settlement {
+  id        String   @id @default(uuid())
+  groupId   String   @map("group_id")
+  payerId   String   @map("payer_id")
+  payeeId   String   @map("payee_id")
+  amount    Int      // Amount paid in paise
+  note      String?
+  settledAt DateTime @default(now()) @map("settled_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  payer User  @relation("SettlementPayer", fields: [payerId], references: [id], onDelete: Restrict)
+  payee User  @relation("SettlementPayee", fields: [payeeId], references: [id], onDelete: Restrict)
+
+  @@index([groupId])
+  @@index([payerId])
+  @@index([payeeId])
+  @@map("settlements")
+}
+
+model ActivityLog {
+  id        String   @id @default(uuid())
+  groupId   String   @map("group_id")
+  userId    String   @map("user_id")
+  action    String   // e.g. "EXPENSE_ADDED", "EXPENSE_UPDATED", "EXPENSE_DELETED", "SETTLEMENT_RECORDED", "MEMBER_JOINED"
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+  @@index([userId])
+  @@map("activity_logs")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  token     String   @unique
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@map("refresh_tokens")
+}
